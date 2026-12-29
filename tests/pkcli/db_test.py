@@ -357,6 +357,52 @@ def test_similar():
         )
         pkunit.pkeq([], _similar([1.0, 0.0], dates=["2007"]))
         pkunit.pkeq([], _similar([0.0, -1.0]))
+        # days filter
+        pkunit.pkeq([("2006-11-02", "a")], _similar([1.0, 0.0], days=["2006-11-02"]))
+        pkunit.pkeq([], _similar([1.0, 0.0], days=[]))
+        pkunit.pkeq([], _similar([1.0, 0.0], days=["2006-11-04"]))
+        pkunit.pkeq(
+            [("2006-11-02", "a")],
+            _similar([1.0, 0.0], dates=["2006"], days=["2006-11-02"]),
+        )
+        pkunit.pkeq(
+            [],
+            _similar([1.0, 0.0], dates=["2007"], days=["2006-11-02"]),
+        )
+
+
+def test_query_parts():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        for d, c in (
+            ("2006/11-02", "Ann at the caf\u00e9, we can't wait"),
+            ("2006/11-03", "Anna on the beach"),
+        ):
+            pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg " + c + "\n")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            (["2006", "ann"], ["bird"]),
+            database.query_parts("2006 Ann bird", "x.sqlite"),
+        )
+        pkunit.pkeq(
+            (["ann", "anna"], []),
+            database.query_parts("ann anna", "x.sqlite"),
+        )
+        pkunit.pkeq(
+            ([], ["anne", "bird"]),
+            database.query_parts("anne bird", "x.sqlite"),
+        )
+        pkunit.pkeq(
+            (["cafe", "cannot"], ["pelican"]),
+            database.query_parts("cafe can't the pelican", "x.sqlite"),
+        )
+        pkunit.pkeq(
+            (["2007"], []),
+            database.query_parts("2007", "x.sqlite"),
+        )
+        pkunit.pkeq(([], []), database.query_parts("the and", "x.sqlite"))
 
 
 def test_no_embeddings():

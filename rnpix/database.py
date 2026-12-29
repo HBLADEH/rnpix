@@ -154,7 +154,7 @@ def day(date, db_path):
     ]
 
 
-def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=()):
+def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=(), days=None):
     """Day folders with a caption close in meaning, most recent first
 
     Args:
@@ -163,6 +163,7 @@ def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=()):
         limit (int): folders [10]
         min_score (float): cosine of the closest caption of a folder [MIN_SCORE]
         dates (iterable): years, months, or days, which the folder must be in
+        days (iterable): yyyy-mm-dd folders which may match, or None for all
 
     Returns:
         list: PKDict(caption, date, day, name) of the closest image of each folder
@@ -170,12 +171,17 @@ def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=()):
     m = _vectors(db_path)
     if not len(m.rows):
         return []
+    f = None if days is None else set(days)
+    if f is not None and not f:
+        return []
     s = m.matrix @ numpy.array(vector, dtype="float32")
     rv = PKDict()
     for i in numpy.nonzero(s >= min_score)[0]:
         r = m.rows[i]
-        if all(r.date.replace("-", "").startswith(d) for d in dates) and (
-            r.date not in rv or s[i] > rv[r.date].score
+        if (
+            (f is None or r.date in f)
+            and all(r.date.replace("-", "").startswith(d) for d in dates)
+            and (r.date not in rv or s[i] > rv[r.date].score)
         ):
             rv[r.date] = PKDict(r, score=float(s[i]))
     return [rv[d] for d in sorted(rv, reverse=True)[:limit]]
@@ -254,20 +260,34 @@ def neighbors(date, db_path):
         )
 
 
-def query_parts(query):
-    """Split a query into the dates which filter and the words which are searched
+def query_parts(query, db_path):
+    """Split a query into terms in the index and words no caption has
+
+    Date terms are always in the first list, because a date is not a meaning.
 
     Args:
         query (str): what was typed
+        db_path (str): database
 
     Returns:
-        tuple: list of years, months, and days; list of other words
+        tuple: list of date and vocabulary terms; list of unknown words
     """
-    t = _terms([query])
-    return (
-        [x.text for x in t if _DATE_TERM_RE.search(x.text)],
-        [x.text for x in t if not _DATE_TERM_RE.search(x.text)],
-    )
+    k, u = [], []
+    if not (terms := _terms([query])):
+        return k, u
+    with _open(db_path) as c:
+        for t in terms:
+            if (
+                _DATE_TERM_RE.search(t.text)
+                or c.execute(
+                    "select 1 from image_fts where image_fts match ? limit 1",
+                    (t.fts,),
+                ).fetchone()
+            ):
+                k.append(t.text)
+            else:
+                u.append(t.text)
+    return k, u
 
 
 def search(

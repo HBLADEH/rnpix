@@ -240,6 +240,88 @@ class _Ollama:
         ]
 
 
+def test_meaning_whole_words():
+    from pykern import pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common
+    import urllib.request
+
+    def _day(path, lines, **embeddings):
+        d = pkio.mkdir_parent("a/" + path)
+        for line in lines:
+            n = line.split()[0]
+            d.join(n).write(n)
+        d.join("index.txt").write("\n".join(lines) + "\n")
+        if embeddings:
+            pkjson.dump_pretty(
+                PKDict(
+                    images={
+                        n: PKDict(caption=c, embedding=common.embedding_pack(v))
+                        for n, (c, v) in embeddings.items()
+                    },
+                    version=common.META_VERSION,
+                ),
+                filename=d.join(common.META_FILE),
+            )
+
+    def _get(url, path):
+        with urllib.request.urlopen(url + path) as r:
+            return r.read()
+
+    with pkunit.save_chdir_work():
+        _day(
+            "2006/11-02",
+            ["a.jpg Ann on the shore", "b.jpg Seagull"],
+            **{"b.jpg": ("Seagull", [1.0, 0.0])},
+        )
+        _day(
+            "2006/11-03",
+            ["c.jpg Anna and a gull"],
+            **{"c.jpg": ("Anna and a gull", [1.0, 0.0])},
+        )
+        _day(
+            "2006/11-04",
+            ["d.jpg Ann at home"],
+            **{"d.jpg": ("Ann at home", [0.0, 1.0])},
+        )
+        _day(
+            "2006/11-05",
+            ["e.jpg Ann at the dock", "f.jpg Pelican"],
+            **{"f.jpg": ("Pelican", [1.0, 0.0])},
+        )
+        _day(
+            "2007/01-01",
+            ["g.jpg Ann and a gull"],
+            **{"g.jpg": ("Ann and a gull", [1.0, 0.0])},
+        )
+        with _server() as url:
+            # vocabulary word still requires a whole-word match; meaning only
+            # matches the unknown word within those days
+            r = pkjson.load_any(_get(url, "/search?q=ann+bird"))
+            pkunit.pkeq(
+                ["2007-01-01", "2006-11-05", "2006-11-02"],
+                [v.date for v in r],
+            )
+            r = pkjson.load_any(_get(url, "/search?q=anna+bird"))
+            pkunit.pkeq(["2006-11-03"], [v.date for v in r])
+            # date filter combines with whole-word and meaning
+            r = pkjson.load_any(_get(url, "/search?q=2006+ann+bird"))
+            pkunit.pkeq(["2006-11-05", "2006-11-02"], [v.date for v in r])
+            # vocabulary word is not embedded, so an unrelated unknown word
+            # does not match via the vocabulary word's embedding
+            pkunit.pkeq([], pkjson.load_any(_get(url, "/search?q=seagull+rocket")))
+            # no unknown words or no days with all vocabulary words
+            pkunit.pkeq([], pkjson.load_any(_get(url, "/search?q=ann+anna")))
+            pkunit.pkeq([], pkjson.load_any(_get(url, "/search?q=ann+anna+bird")))
+            # paging follows only the days matching both whole word and meaning
+            r = _get(url, "/day/2006-11-02?q=ann+bird").decode()
+            pkunit.pkok(
+                'rel="next" href="/day/2006-11-05"' in r,
+                "missing filtered next in html={}",
+                r,
+            )
+
+
 def test_old_database():
     from pykern import pkunit
     from rnpix.pkcli import server
